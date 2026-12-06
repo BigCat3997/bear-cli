@@ -3,10 +3,12 @@ package jenkins
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"sort"
 	"strings"
@@ -16,6 +18,8 @@ import (
 const defaultCredentialsPath = "/credentials/store/system/domain/_/createCredentials"
 
 const credentialConfigPath = "/credentials/store/system/domain/_/credential/%s/config.xml"
+
+const crumbIssuerPath = "/crumbIssuer/api/json"
 
 const createAgentPath = "/computer/doCreateItem"
 
@@ -152,14 +156,59 @@ type hostKeyStrategyXML struct {
 }
 
 func NewClient(baseURL, username, apiToken string) *Client {
+	// Jenkins ties a CSRF crumb to the web session, so keep the session cookie
+	// between the crumb request and the POST that follows it.
+	jar, _ := cookiejar.New(nil)
 	return &Client{
 		BaseURL:  strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		Username: strings.TrimSpace(username),
 		APIToken: apiToken,
 		HTTPClient: &http.Client{
 			Timeout: 30 * time.Second,
+			Jar:     jar,
 		},
 	}
+}
+
+// addCrumb adds the CSRF crumb header when the controller issues crumbs.
+// Controllers with CSRF protection disabled answer 404, which is not an error.
+func (c *Client) addCrumb(ctx context.Context, req *http.Request) error {
+	crumbReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+crumbIssuerPath, nil)
+	if err != nil {
+		return err
+	}
+	crumbReq.SetBasicAuth(c.Username, c.APIToken)
+	crumbReq.Header.Set("Accept", "application/json")
+
+	resp, err := c.HTTPClient.Do(crumbReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		message := strings.TrimSpace(string(body))
+		if message == "" {
+			message = resp.Status
+		}
+		return fmt.Errorf("fetch Jenkins crumb: Jenkins returned %s: %s", resp.Status, message)
+	}
+
+	var crumb struct {
+		Field string `json:"crumbRequestField"`
+		Value string `json:"crumb"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&crumb); err != nil {
+		return fmt.Errorf("decode Jenkins crumb: %w", err)
+	}
+	if crumb.Field != "" && crumb.Value != "" {
+		req.Header.Set(crumb.Field, crumb.Value)
+	}
+	return nil
 }
 
 // PutSecretTextCredential creates a single Jenkins Secret Text credential. If
@@ -461,6 +510,9 @@ func (c *Client) sendXML(ctx context.Context, path string, payload []byte, allow
 	req.SetBasicAuth(c.Username, c.APIToken)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/xml")
+	if err := c.addCrumb(ctx, req); err != nil {
+		return err
+	}
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {

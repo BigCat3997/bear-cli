@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,7 +47,7 @@ type TerraformSetup struct {
 func RunExtractor(useClipboard bool, htmlPath string, cloudProvider CloudProvider) map[string]string {
 	creds, err := ExtractCredential(useClipboard, htmlPath, cloudProvider)
 	if err != nil {
-		log.Fatal(err)
+		fatal("extract sandbox credentials", err)
 	}
 	return creds
 }
@@ -244,9 +244,14 @@ func RequireSandbox() (*PsAzureCredential, error) {
 func CreatePsAWSCredential(useClipboard bool, filePath string) PsAwsCredential {
 	cred, err := CreatePsAWSCredentialWithError(useClipboard, filePath)
 	if err != nil {
-		log.Fatal(err)
+		fatal("create AWS sandbox credentials", err)
 	}
 	return cred
+}
+
+func fatal(message string, err error) {
+	slog.Error(message, "err", err)
+	os.Exit(1)
 }
 
 // CreatePsAWSCredentialWithError creates and stores AWS sandbox credentials

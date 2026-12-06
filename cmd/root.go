@@ -2,7 +2,8 @@ package cmd
 
 import (
 	_ "embed"
-	"log"
+	"log/slog"
+	"os"
 	"strings"
 
 	"bear_cli/cmd/ado"
@@ -24,6 +25,12 @@ func NewRootCommand(cfg config.Config) *cobra.Command {
 		Use:   "bear",
 		Short: "A powerful automation toolkit for general DevOps purposes.",
 		Long:  strings.TrimRight(banner, "\n") + "\n\nManage DevOps resources and infrastructure workflows from a single CLI.",
+		// PersistentPreRun runs after arguments and flags parse successfully, so
+		// usage is still shown for typos but not repeated after runtime failures
+		// such as a rejected Jenkins request.
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			cmd.SilenceUsage = true
+		},
 	}
 	rootCmd.AddCommand(GetVersionCmd())
 	rootCmd.AddCommand(ps.NewCommand(cfg.Jenkins))
@@ -38,13 +45,23 @@ func NewRootCommand(cfg config.Config) *cobra.Command {
 }
 
 func Execute() {
+	// slog's default logger uses the old "2006/01/02 15:04:05" layout. Use the
+	// key=value text handler so every Bear log line looks the same:
+	// time=2023-08-04T16:56:03.786-04:00 level=INFO msg="hello, world" user=jba
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+
 	result, err := config.Load(config.LoadOptions{})
 	if err != nil {
-		log.Fatal(err)
+		fatal("load config", err)
 	}
 
 	rootCmd := NewRootCommand(result.Config)
 	if err := rootCmd.Execute(); err != nil {
-		log.Fatal(err)
+		fatal("command failed", err)
 	}
+}
+
+func fatal(message string, err error) {
+	slog.Error(message, "err", err)
+	os.Exit(1)
 }

@@ -17,13 +17,15 @@ const (
 // SelectedProfile and ActiveProfile are runtime values. They are resolved after
 // reading the configuration file and applying environment and flag overrides.
 type Config struct {
-	DefaultProfile string             `toml:"default_profile"`
-	Output         OutputConfig       `toml:"output"`
-	Profiles       map[string]Profile `toml:"profiles"`
-	GoDaddy        GoDaddyConfig      `toml:"godaddy"`
-	Jenkins        JenkinsConfig      `toml:"jenkins"`
-	Terraform      TerraformConfig    `toml:"terraform"`
-	AWS            AWSConfig          `toml:"aws"`
+	DefaultProfile string `toml:"default_profile"`
+	// LogFile is where the menu bar app writes its log. It may start with ~/.
+	LogFile   string             `toml:"log_file"`
+	Output    OutputConfig       `toml:"output"`
+	Profiles  map[string]Profile `toml:"profiles"`
+	GoDaddy   GoDaddyConfig      `toml:"godaddy"`
+	Jenkins   JenkinsConfig      `toml:"jenkins"`
+	Terraform TerraformConfig    `toml:"terraform"`
+	AWS       AWSConfig          `toml:"aws"`
 
 	SelectedProfile string  `toml:"-"`
 	ActiveProfile   Profile `toml:"-"`

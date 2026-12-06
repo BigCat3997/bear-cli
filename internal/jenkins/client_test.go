@@ -11,7 +11,51 @@ import (
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
+// RoundTrip answers crumb requests as a controller with CSRF protection
+// disabled, so tests only see the requests they care about.
 func (fn roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path == crumbIssuerPath {
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Status:     "404 Not Found",
+			Body:       io.NopCloser(strings.NewReader("")),
+			Header:     make(http.Header),
+		}, nil
+	}
+	return fn(request)
+}
+
+func TestPostsIncludeJenkinsCrumb(t *testing.T) {
+	var crumbRequests, posts int
+	client := NewClient("https://jenkins.test", "admin", "token")
+	client.HTTPClient.Transport = http.RoundTripper(roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		response := &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: make(http.Header)}
+		if r.URL.Path == crumbIssuerPath {
+			crumbRequests++
+			if username, token, ok := r.BasicAuth(); !ok || username != "admin" || token != "token" {
+				t.Errorf("crumb request not authenticated: %q %q %v", username, token, ok)
+			}
+			response.Body = io.NopCloser(strings.NewReader(`{"crumbRequestField":"Jenkins-Crumb","crumb":"abc123"}`))
+			return response, nil
+		}
+		posts++
+		if got := r.Header.Get("Jenkins-Crumb"); got != "abc123" {
+			t.Errorf("Jenkins-Crumb = %q, want abc123", got)
+		}
+		response.Body = io.NopCloser(strings.NewReader(""))
+		return response, nil
+	}))
+	if _, err := client.PutSecretTextCredential(context.Background(), SecretTextCredentialInput{ID: "id", Secret: "s"}); err != nil {
+		t.Fatalf("PutSecretTextCredential: %v", err)
+	}
+	if crumbRequests != 1 || posts != 1 {
+		t.Fatalf("crumb requests = %d, posts = %d, want 1 and 1", crumbRequests, posts)
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return fn(request)
 }
 
